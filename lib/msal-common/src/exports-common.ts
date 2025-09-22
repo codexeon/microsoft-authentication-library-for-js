@@ -54,6 +54,7 @@ export {
     Authority,
     formatAuthorityUri,
     buildStaticAuthorityOptions,
+    getTenantFromAuthorityString,
 } from "./authority/Authority.js";
 export {
     AuthorityOptions,

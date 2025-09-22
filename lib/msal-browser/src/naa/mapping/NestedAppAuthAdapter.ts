@@ -30,6 +30,7 @@ import {
     TenantProfile,
     buildTenantProfile,
     TimeUtils,
+    CacheManager,
 } from "@azure/msal-common/browser";
 import { isBridgeError } from "../BridgeError.js";
 import { BridgeStatusCode } from "../BridgeStatusCode.js";
@@ -99,7 +100,8 @@ export class NestedAppAuthAdapter {
     public fromNaaTokenResponse(
         request: TokenRequest,
         response: AuthResult,
-        reqTimestamp: number
+        reqTimestamp: number,
+        cacheManager?: CacheManager
     ): AuthenticationResult {
         if (!response.token.id_token || !response.token.access_token) {
             throw createClientAuthError(ClientAuthErrorCodes.nullOrEmptyToken);
@@ -114,9 +116,11 @@ export class NestedAppAuthAdapter {
             this.crypto.base64Decode
         );
         const account = this.fromNaaAccountInfo(
+            request.correlationId,
             response.account,
             response.token.id_token,
-            idTokenClaims
+            idTokenClaims,
+            cacheManager
         );
         const scopes = response.token.scope || request.scope;
 
@@ -164,9 +168,11 @@ export class NestedAppAuthAdapter {
      * };
      */
     public fromNaaAccountInfo(
+        correlationId: string,
         fromAccount: NaaAccountInfo,
         idToken?: string,
-        idTokenClaims?: TokenClaims
+        idTokenClaims?: TokenClaims,
+        cacheManager?: CacheManager
     ): MsalAccountInfo {
         const effectiveIdTokenClaims =
             idTokenClaims || (fromAccount.idTokenClaims as TokenClaims);
@@ -195,13 +201,33 @@ export class NestedAppAuthAdapter {
 
         const tenantProfiles = new Map<string, TenantProfile>();
 
-        const tenantProfile = buildTenantProfile(
-            homeAccountId,
-            localAccountId,
-            tenantId,
-            effectiveIdTokenClaims
-        );
-        tenantProfiles.set(tenantId, tenantProfile);
+        if (cacheManager) {
+            const accountKeys = cacheManager.getAccountKeys();
+            const baseAccountKey = accountKeys.find((accountKey: string) => {
+                return accountKey.startsWith(homeAccountId);
+            });
+
+            if (baseAccountKey) {
+                const cachedAccount = cacheManager.getAccount(
+                    baseAccountKey,
+                    correlationId
+                );
+                for (const tenantProfile of cachedAccount?.tenantProfiles ||
+                    []) {
+                    tenantProfiles.set(tenantProfile.tenantId, tenantProfile);
+                }
+            }
+        }
+
+        if (!tenantProfiles.has(tenantId)) {
+            const tenantProfile = buildTenantProfile(
+                homeAccountId,
+                localAccountId,
+                tenantId,
+                effectiveIdTokenClaims
+            );
+            tenantProfiles.set(tenantId, tenantProfile);
+        }
 
         const account: MsalAccountInfo = {
             homeAccountId,

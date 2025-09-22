@@ -20,6 +20,7 @@ import {
     BaseAuthRequest,
     AccountFilter,
     AuthError,
+    getTenantFromAuthorityString,
 } from "@azure/msal-common/browser";
 import { ITokenCache } from "../cache/ITokenCache.js";
 import { BrowserConfiguration } from "../config/Configuration.js";
@@ -181,12 +182,11 @@ export class NestedAppAuthController implements IController {
             | PopupRequest
             | RedirectRequest
     >(request: T): T {
-        if (request?.correlationId) {
-            return request;
-        }
         return {
             ...request,
-            correlationId: this.browserCrypto.createNewGuid(),
+            authority: request.authority || this.config.auth.authority,
+            correlationId:
+                request.correlationId || this.browserCrypto.createNewGuid(),
         };
     }
 
@@ -224,7 +224,8 @@ export class NestedAppAuthController implements IController {
                 ...this.nestedAppAuthAdapter.fromNaaTokenResponse(
                     naaRequest,
                     response,
-                    reqTimestamp
+                    reqTimestamp,
+                    this.browserStorage
                 ),
             };
 
@@ -341,7 +342,8 @@ export class NestedAppAuthController implements IController {
                 this.nestedAppAuthAdapter.fromNaaTokenResponse(
                     naaRequest,
                     response,
-                    reqTimestamp
+                    reqTimestamp,
+                    this.browserStorage
                 );
 
             // cache the tokens in the response
@@ -506,8 +508,16 @@ export class NestedAppAuthController implements IController {
         const correlationId =
             request.correlationId || this.browserCrypto.createNewGuid();
         if (accountContext) {
+            let tenantId = accountContext.tenantId;
+            if (request.authority) {
+                tenantId =
+                    getTenantFromAuthorityString(request.authority) || tenantId;
+            }
             currentAccount = AccountManager.getAccount(
-                accountContext,
+                {
+                    ...accountContext,
+                    tenantId,
+                },
                 this.logger,
                 this.browserStorage,
                 correlationId
